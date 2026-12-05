@@ -26,7 +26,7 @@ repository=https://github.com/jawensi/DEMto3D-QGIS-Plugin
 
 # Uncomment the following line and add your changelog:
 changelog=
-    4.0.2
+    - Always export closed STL solids with a base and walls, including when loading legacy settings that disabled sides.
     - Fix gaps and overlaps between STL tiles by clipping terrain at exact division boundaries and honoring the configured mesh spacing.
     - Keep the export controller alive to prevent QThread aborts when starting an STL export.
     - Prevent closing the export dialog while model or STL worker threads are active.

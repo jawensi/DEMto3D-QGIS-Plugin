@@ -254,14 +254,11 @@ class SplitTests(unittest.TestCase):
                     actual = read_binary(Path(binary))
                     np.testing.assert_allclose(actual, read_ascii(Path(ascii_path)), atol=2e-6)
                     triangles = actual[:, 3:12].reshape((-1, 3, 3))
-                    if sides:
-                        edges = Counter(
-                            tuple(sorted((tuple(face[a]), tuple(face[b]))))
-                            for face in triangles for a, b in ((0, 1), (1, 2), (2, 0))
-                        )
-                        self.assertTrue(all(count == 2 for count in edges.values()))
-                    else:
-                        self.assertGreater(triangles[:, :, 2].min(), 0)
+                    edges = Counter(
+                        tuple(sorted((tuple(face[a]), tuple(face[b]))))
+                        for face in triangles for a, b in ((0, 1), (1, 2), (2, 0))
+                    )
+                    self.assertTrue(all(count == 2 for count in edges.values()))
 
     def test_many_divisions_have_unique_paths_in_dotted_directory(self):
         directory = self.directory / "project.v1"
