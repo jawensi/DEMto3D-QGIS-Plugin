@@ -122,7 +122,8 @@ def main():
         # Run the existing integration tests against the staged release files.
         test_dir = stage / "tests"
         test_dir.mkdir()
-        for test_name in ("test_qgis3_backport.py", "test_export_lifecycle.py"):
+        for test_name in ("test_qgis3_backport.py", "test_export_lifecycle.py",
+                          "test_solid_export.py"):
             shutil.copy2(ROOT / "tests" / test_name, test_dir)
             subprocess.run([sys.executable, str(test_dir / test_name)],
                            cwd=stage, check=True)

@@ -99,7 +99,8 @@ class ExportTests(unittest.TestCase):
         # SHA-256 fixtures from develop commit 6a37e885, using this test's
         # mesh and parameters. Protects existing binary triangulation and bytes.
         fixtures = (
-            (False, 0, "f178e04484e018727ac9669c7d6f51ee63ba8c4271976a8004e381ee2ad71482"),
+            # The legacy false flag must now produce the same closed solid.
+            (False, 0, "e3fbd50108fa28282ed9b6e9a0c18637d39ed7030efc8a934b10aa64d85ab374"),
             (True, 0, "e3fbd50108fa28282ed9b6e9a0c18637d39ed7030efc8a934b10aa64d85ab374"),
             (True, 2, "9fa5ec820ebd65068609c8e77c3f0d7e5bd391a5e88fe307aa4ad566378b564a"),
         )

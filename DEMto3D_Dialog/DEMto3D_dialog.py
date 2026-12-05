@@ -350,10 +350,10 @@ class DEMto3DDialog(QDialog, Ui_DEMto3DDialogBase):
                         self.ui.borderModelLineEdit.setText(
                             str(round(parameters["borders"], 3))
                         )
-                    if "has_borders" in parameters:
-                        hasbordes = parameters["has_borders"]
-                        self.ui.SidesCheckBox.setChecked(hasbordes)
-                        self.ui.borderModelLineEdit.setEnabled(hasbordes)
+                    # Models always include a base and walls, even when old
+                    # settings explicitly disabled them.
+                    self.ui.SidesCheckBox.setChecked(True)
+                    self.ui.borderModelLineEdit.setEnabled(True)
 
                     stl_format = parameters.get("stl_format", "binary")
                     self.ui.radioButton_ascii.setChecked(stl_format == "ascii")
@@ -1084,7 +1084,6 @@ class DEMto3DDialog(QDialog, Ui_DEMto3DDialogBase):
 
         baseModel = float(self.ui.BaseModellineEdit.text())
 
-        has_borders = self.ui.SidesCheckBox.isChecked()
         borders = float(self.ui.borderModelLineEdit.text())
 
         return {
@@ -1110,6 +1109,6 @@ class DEMto3DDialog(QDialog, Ui_DEMto3DDialogBase):
             "divideRow": rows,
             "divideCols": cols,
             "borders": borders,
-            "has_borders": has_borders,
+            "has_borders": True,
             "stl_format": "ascii" if self.ui.radioButton_ascii.isChecked() else "binary",
         }

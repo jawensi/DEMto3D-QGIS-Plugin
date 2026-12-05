@@ -138,9 +138,8 @@ class STL(QThread):
             stream.write("solid model\n")
             try:
                 self.write_face_dem_np(demData, stream)
-                if self.parameters["has_borders"]:
-                    self.write_face_base_np(demData, stream)
-                    self.write_face_wall_np(demData, stream)
+                self.write_face_base_np(demData, stream)
+                self.write_face_wall_np(demData, stream)
             except _ExportCancelled:
                 return
             stream.write("endsolid model\n")
@@ -660,10 +659,8 @@ class STL(QThread):
             )
 
             counter += self.write_face_dem_np(demData, stream)
-            has_borders = self.parameters["has_borders"]
-            if has_borders:
-                counter += self.write_face_base_np(demData, stream)
-                counter += self.write_face_wall_np(demData, stream)
+            counter += self.write_face_base_np(demData, stream)
+            counter += self.write_face_wall_np(demData, stream)
 
             stream.seek(0)
             stream.write(
