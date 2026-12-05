@@ -94,11 +94,10 @@ class STL(QThread):
 
     def _export_faces(self, dem_data):
         terrain = self.face_dem_vector(dem_data)
-        if self.parameters.get("has_borders", True):
-            normal = self.normal(0, 0, -1)
-            for p1, p2, p3, _ in terrain:
-                yield p2._replace(z=0), p1._replace(z=0), p3._replace(z=0), normal
-            yield from self.face_wall_vector(dem_data)
+        normal = self.normal(0, 0, -1)
+        for p1, p2, p3, _ in terrain:
+            yield p2._replace(z=0), p1._replace(z=0), p3._replace(z=0), normal
+        yield from self.face_wall_vector(dem_data)
         yield from terrain
 
     def write_ascii(self, fileName, demData):
