@@ -135,7 +135,7 @@ class Model(QThread):
                     row_dem -= 1
 
                 # Model coordinate z(mm)
-                if col_dem < 0 or row_dem < 0:
+                if not (0 <= col_dem < dem_col and 0 <= row_dem < dem_row):
                     z_model = self.baseModel
                 elif self.get_dem_z(dem_dataset, col_dem, row_dem, 1, 1)[0] <= h_base:
                     z_model = self.baseModel

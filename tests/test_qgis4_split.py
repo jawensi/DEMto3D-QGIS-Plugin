@@ -211,6 +211,51 @@ class SplitTests(unittest.TestCase):
                             [[10, 12, 14], [18, 20, 22], [26, 28, 30]],
                         )
 
+    def test_cross_crs_outside_raster_uses_base_with_negative_heights(self):
+        # Geographic map coordinates cross all four edges of this projected DEM.
+        layer_crs = QgsCoordinateReferenceSystem("EPSG:3857")
+        map_crs = QgsCoordinateReferenceSystem("EPSG:4326")
+        transform = QgsCoordinateTransform(layer_crs, map_crs, QgsProject.instance())
+        lower = transform.transform(-25, 99975)
+        upper = transform.transform(65, 100065)
+        width = 90
+        height = width * (upper.y() - lower.y()) / (upper.x() - lower.x())
+        dataset = gdal.GetDriverByName("MEM").Create("", 4, 4, 1, gdal.GDT_Int16)
+        dataset.SetGeoTransform((0, 10, 0, 100040, 0, -10))
+        dataset.GetRasterBand(1).Fill(-12)
+        model = Model(dict(
+            baseModel=2, crs_map=map_crs, crs_layer=layer_crs,
+            roi_rect_Param=dict(rotation=0, width=upper.x() - lower.x()),
+        ))
+        matrix = model.matrix_dem_builder(
+            dataset, height, width, 1000, 30,
+            upper.x(), lower.x(), lower.y(), -24, 2, False,
+        )
+        self.assertEqual(
+            [[point.z for point in row] for row in matrix],
+            [[2, 2, 2, 2], [2, 26, 26, 2], [2, 26, 26, 2], [2, 2, 2, 2]],
+        )
+
+    def test_cross_crs_exact_right_and_bottom_edges_keep_last_pixel(self):
+        # Samples inside the DEM and on its exact right/bottom edges use the last pixel.
+        layer_crs = QgsCoordinateReferenceSystem("EPSG:3857")
+        map_crs = QgsCoordinateReferenceSystem("EPSG:3395")
+        transform = QgsCoordinateTransform(layer_crs, map_crs, QgsProject.instance())
+        lower = transform.transform(35, 100000)
+        upper = transform.transform(40, 100005)
+        dataset = gdal.GetDriverByName("MEM").Create("", 4, 4, 1, gdal.GDT_Int16)
+        dataset.SetGeoTransform((0, 10, 0, 100040, 0, -10))
+        dataset.GetRasterBand(1).Fill(-12)
+        model = Model(dict(
+            baseModel=2, crs_map=map_crs, crs_layer=layer_crs,
+            roi_rect_Param=dict(rotation=0, width=upper.x() - lower.x()),
+        ))
+        matrix = model.matrix_dem_builder(
+            dataset, upper.y() - lower.y(), upper.x() - lower.x(), 1000, 10,
+            upper.x(), lower.x(), lower.y(), -24, 2, True,
+        )
+        self.assertEqual([[point.z for point in row] for row in matrix], [[26, 26], [26, 26]])
+
     def test_model_reads_unsigned_64_bit_elevations(self):
         if not hasattr(gdal, "GDT_UInt64"):
             self.skipTest("GDAL does not support UInt64 rasters")
