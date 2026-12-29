@@ -28,7 +28,7 @@ from builtins import range
 
 import numpy as np
 from osgeo import gdal
-from qgis.core import QgsCoordinateTransform, QgsPointXY, QgsProject
+from qgis.core import QgsCoordinateTransform, QgsProject
 from qgis.PyQt.QtCore import QThread, pyqtSignal
 
 from ..DEMto3D_Dialog.geometry_utils import ParametersDict
@@ -153,9 +153,8 @@ class Model(QThread):
                     )
 
                 # Model layer geo_coordinates to query z value
-                point = QgsPointXY(x, y)
                 if source != target:
-                    point = transform.transform(point)
+                    point = transform.transform(x, y)
                     x = point.x()
                     y = point.y()
 
@@ -171,7 +170,7 @@ class Model(QThread):
                     row_dem -= 1
 
                 # Model coordinate z(mm)
-                if col_dem < 0 or row_dem < 0:
+                if not (0 <= col_dem < dem_col and 0 <= row_dem < dem_row):
                     z_model = self.baseModel
                 elif self.get_dem_z(dem_dataset, col_dem, row_dem, 1, 1)[0] <= h_base:
                     z_model = self.baseModel
@@ -239,6 +238,11 @@ class Model(QThread):
         col_stl = int(math.ceil(width / spacing_mm) + 1)
         matrix_dem = np.zeros((row_stl, col_stl, 3))
 
+        source = self.parameters["crs_map"]
+        target = self.parameters["crs_layer"]
+        if source != target:
+            transform = QgsCoordinateTransform(source, target, QgsProject.instance())
+
         #  RECORRIDO
         #  0 ---------------------------> 1
         #    --------------------------->
@@ -279,52 +283,28 @@ class Model(QThread):
                         y_model * spacing_deg / spacing_mm,
                     )
 
-                # print('punto cuajado (row - col - x - y)',i, j, x_model, y_model, round(x, 3), round(y, 3), sep=" - ")
-
                 # Model layer geo_coordinates to query z value
-                # point = QgsPoint(x, y)
-                source = self.parameters["crs_map"]
-                target = self.parameters["crs_layer"]
                 if source != target:
-                    transform = QgsCoordinateTransform(
-                        source, target, QgsProject.instance()
-                    )
                     point = transform.transform(x, y)
                     x = point.x()
                     y = point.y()
 
-                # From x(m) get Column in DEM file
+                # Allow for reprojection rounding at the four raster edges.
                 col_dem = (x - dem_x_min) / geotransform[1]
-                if col_dem >= columns:
-                    col_dem -= 1
-                elif col_dem < 0:
+                if col_dem >= columns and isZero(col_dem - columns):
+                    col_dem = columns - 1
+                elif col_dem < 0 and isZero(col_dem):
                     col_dem = 0
-                # From y(m) get Row in DEM file
                 row_dem = (y - dem_y_max) / geotransform[5]
-                if row_dem >= rows:
-                    row_dem -= 1
-                elif row_dem < 0:
+                if row_dem >= rows and isZero(row_dem - rows):
+                    row_dem = rows - 1
+                elif row_dem < 0 and isZero(row_dem):
                     row_dem = 0
-                # region nearest neighbours interpolation
-                # row_dem = int(math.floor(row_dem))
-                # col_dem = int(math.floor(col_dem))
-                #
-                # # Model coordinate z(mm)
-                # if col_dem < 0 or row_dem < 0:
-                #     z_model = self.baseModel
-                # elif self.get_dem_z(dem_dataset, col_dem, row_dem, 1, 1)[0] <= h_base:
-                #     z_model = self.baseModel
-                # elif math.isnan(self.get_dem_z(dem_dataset, col_dem, row_dem, 1, 1)[0]):
-                #     z_model = self.baseModel
-                # else:
-                #     z_model = round((self.get_dem_z(dem_dataset, col_dem, row_dem, 1, 1)[0] - h_base) /
-                #                     scale * 1000 * z_scale, 2) + self.baseModel
-                #
-                # matrix_dem[i, j] = [x_model, y_model, z_model]
-                # endregion
 
                 # region Lineal interpolation
-                if 0 < col_dem < columns - 1 and 0 < row_dem < rows - 1:
+                if not (0 <= col_dem < columns and 0 <= row_dem < rows):
+                    matrix_dem[i, j] = [x_model, y_model, self.baseModel]
+                elif 0 < col_dem < columns - 1 and 0 < row_dem < rows - 1:
                     min_col = int(math.floor(col_dem))
                     max_col = int(math.ceil(col_dem))
                     min_row = int(math.floor(row_dem))
@@ -472,10 +452,13 @@ class Model(QThread):
             band = dem_dataset.GetRasterBand(1)
             data_types = {
                 "Byte": "B",
+                "Int8": "b",
                 "UInt16": "H",
                 "Int16": "h",
                 "UInt32": "I",
                 "Int32": "i",
+                "UInt64": "Q",
+                "Int64": "q",
                 "Float32": "f",
                 "Float64": "d",
             }

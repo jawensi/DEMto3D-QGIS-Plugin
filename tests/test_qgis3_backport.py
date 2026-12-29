@@ -16,7 +16,10 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
-from qgis.core import QgsApplication, QgsProject, QgsRasterLayer
+from osgeo import gdal
+from qgis.core import (
+    QgsApplication, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject, QgsRasterLayer,
+)
 from qgis.gui import QgsMapCanvas
 from qgis.PyQt.QtCore import QCoreApplication, QTranslator
 from qgis.PyQt.QtGui import QPixmap
@@ -32,6 +35,7 @@ sys.modules[PACKAGE] = package
 spec.loader.exec_module(package)
 builder_module = importlib.import_module(PACKAGE + ".model_builder.STL_Builder")
 STL = builder_module.STL
+Model = importlib.import_module(PACKAGE + ".model_builder.Model_Builder").Model
 
 
 def read_binary(path):
@@ -59,6 +63,85 @@ def read_ascii(path):
             values += vertex.split()[1:]
         faces.append([float(v) for v in values])
     return np.array(faces)
+
+
+class TerrainSamplingTests(unittest.TestCase):
+    def setUp(self):
+        self.layer_crs = QgsCoordinateReferenceSystem("EPSG:3857")
+
+    @staticmethod
+    def terrain(data_type=gdal.GDT_Int16):
+        dataset = gdal.GetDriverByName("MEM").Create("", 4, 4, 1, data_type)
+        dataset.SetGeoTransform((0, 10, 0, 100040, 0, -10))
+        return dataset
+
+    def assert_heights(self, dataset, map_crs, lower, upper, spacing, expected,
+                       *, z_base=-24, interpolated=None):
+        # Convert the DEM corners to map coordinates as the export dialog does.
+        transform = QgsCoordinateTransform(self.layer_crs, map_crs, QgsProject.instance())
+        width = upper[0] - lower[0]
+        lower = transform.transform(*lower)
+        upper = transform.transform(*upper)
+        map_width = upper.x() - lower.x()
+        height = width * (upper.y() - lower.y()) / map_width
+        model = Model(dict(
+            baseModel=2, crs_map=map_crs, crs_layer=self.layer_crs,
+            roi_rect_Param=dict(rotation=0, width=map_width),
+        ))
+        args = (spacing, upper.x(), lower.x(), lower.y(), z_base, 2, not map_crs.isGeographic())
+        with self.subTest(sampling="interpolated"):
+            mesh = model.matrix_dem_builder_interpolation(
+                dataset, height, width, 1000, 1000, 1000, *args
+            )
+            # Reprojected coordinates can introduce small interpolation errors.
+            np.testing.assert_allclose(
+                mesh[:, :, 2], expected if interpolated is None else interpolated,
+                rtol=0, atol=1e-8,
+            )
+        with self.subTest(sampling="nearest"):
+            mesh = model.matrix_dem_builder(dataset, height, width, 1000, *args)
+            np.testing.assert_array_equal(mesh[:, :, 2], expected)
+
+    def test_negative_elevations_across_crs_and_integer_types(self):
+        for map_crs in (self.layer_crs, QgsCoordinateReferenceSystem("EPSG:3395")):
+            for name in ("Int16", "Float32", "Int8", "Int64"):
+                data_type = getattr(gdal, "GDT_" + name, None)
+                if data_type is None:
+                    continue
+                # Int8 cannot store elevations shifted by 500 m.
+                for offset in ((0,) if name == "Int8" else (0, 500)):
+                    with self.subTest(crs=map_crs.authid(), data_type=name, offset=offset):
+                        dataset = self.terrain(data_type)
+                        dataset.GetRasterBand(1).WriteArray(np.arange(16).reshape(4, 4) - 24 + offset)
+                        self.assert_heights(
+                            dataset, map_crs, (5, 100005), (25, 100025), 20,
+                            [[10, 14], [26, 30]], z_base=-24 + offset,
+                            interpolated=[[15, 19], [27, 31]],
+                        )
+
+    def test_cross_crs_outside_raster_uses_base_with_negative_heights(self):
+        dataset = self.terrain()
+        dataset.GetRasterBand(1).Fill(-12)
+        self.assert_heights(
+            dataset, QgsCoordinateReferenceSystem("EPSG:4326"), (-25, 99975), (65, 100065), 30,
+            [[2, 2, 2, 2], [2, 26, 26, 2], [2, 26, 26, 2], [2, 2, 2, 2]],
+        )
+
+    def test_cross_crs_exact_right_and_bottom_edges_keep_last_pixel(self):
+        dataset = self.terrain()
+        dataset.GetRasterBand(1).Fill(-24)
+        dataset.GetRasterBand(1).WriteArray(np.array([[-12]], dtype=np.int16), 3, 3)
+        self.assert_heights(
+            dataset, QgsCoordinateReferenceSystem("EPSG:3395"), (35, 100000), (40, 100005), 10,
+            [[26, 26], [26, 26]],
+        )
+
+    @unittest.skipUnless(hasattr(gdal, "GDT_UInt64"), "GDAL does not support UInt64 rasters")
+    def test_unsigned_64_bit_elevations(self):
+        dataset = self.terrain(gdal.GDT_UInt64)
+        elevation = 2 ** 63 + 7
+        dataset.GetRasterBand(1).WriteArray(np.array([[elevation]], dtype=np.uint64))
+        self.assertEqual(Model.get_dem_z(dataset, 0, 0, 1, 1), (elevation,))
 
 
 class ExportTests(unittest.TestCase):
