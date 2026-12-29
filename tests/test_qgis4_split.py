@@ -17,7 +17,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from osgeo import gdal
-from qgis.core import Qgis, QgsApplication
+from qgis.core import (
+    Qgis, QgsApplication, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject,
+)
 from qgis.PyQt.QtCore import QT_VERSION_STR
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -174,6 +176,93 @@ class SplitTests(unittest.TestCase):
                 self.assertEqual(matrix[-1][-1].x, 2)
                 self.assertEqual(matrix[0][0].y, 1)
                 self.assertEqual(matrix[-1][0].y, 0)
+
+    def test_model_samples_negative_elevations_in_different_crs(self):
+        layer_crs = QgsCoordinateReferenceSystem("EPSG:3857")
+        data_types = [gdal.GDT_Int16, gdal.GDT_Float32]
+        data_types += [getattr(gdal, name) for name in ("GDT_Int8", "GDT_Int64")
+                       if hasattr(gdal, name)]
+        for map_crs in (layer_crs, QgsCoordinateReferenceSystem("EPSG:3395")):
+            transform = QgsCoordinateTransform(layer_crs, map_crs, QgsProject.instance())
+            lower = transform.transform(5, 100005)
+            upper = transform.transform(25, 100025)
+            width, height = upper.x() - lower.x(), upper.y() - lower.y()
+            for data_type in data_types:
+                # Int8 cannot store the translated elevations around +500 m.
+                offsets = (0,) if data_type == getattr(gdal, "GDT_Int8", None) else (0, 500)
+                for offset in offsets:
+                    with self.subTest(crs=map_crs.authid(), data_type=data_type, offset=offset):
+                        dataset = gdal.GetDriverByName("MEM").Create("", 4, 4, 1, data_type)
+                        dataset.SetGeoTransform((0, 10, 0, 100040, 0, -10))
+                        dataset.GetRasterBand(1).WriteArray(
+                            np.arange(16).reshape(4, 4) - 24 + offset
+                        )
+                        model = Model(dict(
+                            baseModel=2, crs_map=map_crs, crs_layer=layer_crs,
+                            roi_rect_Param=dict(rotation=0, width=width),
+                        ))
+                        matrix = model.matrix_dem_builder(
+                            dataset, height, width, 1000, 10,
+                            upper.x(), lower.x(), lower.y(), -24 + offset, 2, True,
+                        )
+                        # Moving both the DEM and base above sea level preserves relief.
+                        self.assertEqual(
+                            [[point.z for point in row] for row in matrix],
+                            [[10, 12, 14], [18, 20, 22], [26, 28, 30]],
+                        )
+
+    def test_cross_crs_outside_raster_uses_base_with_negative_heights(self):
+        # Geographic map coordinates cross all four edges of this projected DEM.
+        layer_crs = QgsCoordinateReferenceSystem("EPSG:3857")
+        map_crs = QgsCoordinateReferenceSystem("EPSG:4326")
+        transform = QgsCoordinateTransform(layer_crs, map_crs, QgsProject.instance())
+        lower = transform.transform(-25, 99975)
+        upper = transform.transform(65, 100065)
+        width = 90
+        height = width * (upper.y() - lower.y()) / (upper.x() - lower.x())
+        dataset = gdal.GetDriverByName("MEM").Create("", 4, 4, 1, gdal.GDT_Int16)
+        dataset.SetGeoTransform((0, 10, 0, 100040, 0, -10))
+        dataset.GetRasterBand(1).Fill(-12)
+        model = Model(dict(
+            baseModel=2, crs_map=map_crs, crs_layer=layer_crs,
+            roi_rect_Param=dict(rotation=0, width=upper.x() - lower.x()),
+        ))
+        matrix = model.matrix_dem_builder(
+            dataset, height, width, 1000, 30,
+            upper.x(), lower.x(), lower.y(), -24, 2, False,
+        )
+        self.assertEqual(
+            [[point.z for point in row] for row in matrix],
+            [[2, 2, 2, 2], [2, 26, 26, 2], [2, 26, 26, 2], [2, 2, 2, 2]],
+        )
+
+    def test_cross_crs_exact_right_and_bottom_edges_keep_last_pixel(self):
+        # Samples inside the DEM and on its exact right/bottom edges use the last pixel.
+        layer_crs = QgsCoordinateReferenceSystem("EPSG:3857")
+        map_crs = QgsCoordinateReferenceSystem("EPSG:3395")
+        transform = QgsCoordinateTransform(layer_crs, map_crs, QgsProject.instance())
+        lower = transform.transform(35, 100000)
+        upper = transform.transform(40, 100005)
+        dataset = gdal.GetDriverByName("MEM").Create("", 4, 4, 1, gdal.GDT_Int16)
+        dataset.SetGeoTransform((0, 10, 0, 100040, 0, -10))
+        dataset.GetRasterBand(1).Fill(-12)
+        model = Model(dict(
+            baseModel=2, crs_map=map_crs, crs_layer=layer_crs,
+            roi_rect_Param=dict(rotation=0, width=upper.x() - lower.x()),
+        ))
+        matrix = model.matrix_dem_builder(
+            dataset, upper.y() - lower.y(), upper.x() - lower.x(), 1000, 10,
+            upper.x(), lower.x(), lower.y(), -24, 2, True,
+        )
+        self.assertEqual([[point.z for point in row] for row in matrix], [[26, 26], [26, 26]])
+
+    def test_model_reads_unsigned_64_bit_elevations(self):
+        if not hasattr(gdal, "GDT_UInt64"):
+            self.skipTest("GDAL does not support UInt64 rasters")
+        dataset = gdal.GetDriverByName("MEM").Create("", 1, 1, 1, gdal.GDT_UInt64)
+        elevation = 2 ** 63 + 7
+        dataset.GetRasterBand(1).WriteArray(np.array([[elevation]], dtype=np.uint64))
+        self.assertEqual(Model.get_dem_z(dataset, 0, 0, 1, 1), (elevation,))
 
     def test_unsplit_binary_remains_byte_identical(self):
         # Captured from qgis-4.x commit 376a4e9 before the geometry fix.

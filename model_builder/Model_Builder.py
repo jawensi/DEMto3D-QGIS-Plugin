@@ -26,7 +26,7 @@ from builtins import range
 
 from osgeo import gdal
 
-from qgis.core import QgsCoordinateTransform, QgsPoint, QgsProject
+from qgis.core import QgsCoordinateTransform, QgsProject
 from qgis.PyQt.QtCore import QThread, pyqtSignal
 
 
@@ -118,9 +118,8 @@ class Model(QThread):
                         x0, y0, rotation + math.pi * 0.5, y_model * spacing_deg / spacing_mm)
 
                 # Model layer geo_coordinates to query z value
-                point = QgsPoint(x, y)
                 if source != target:
-                    point = transform.transform(point)
+                    point = transform.transform(x, y)
                     x = point.x()
                     y = point.y()
 
@@ -136,7 +135,7 @@ class Model(QThread):
                     row_dem -= 1
 
                 # Model coordinate z(mm)
-                if col_dem < 0 or row_dem < 0:
+                if not (0 <= col_dem < dem_col and 0 <= row_dem < dem_row):
                     z_model = self.baseModel
                 elif self.get_dem_z(dem_dataset, col_dem, row_dem, 1, 1)[0] <= h_base:
                     z_model = self.baseModel
@@ -386,8 +385,9 @@ class Model(QThread):
     def get_dem_z(dem_dataset, x_off, y_off, col_size, row_size):
         try:
             band = dem_dataset.GetRasterBand(1)
-            data_types = {'Byte': 'B', 'UInt16': 'H', 'Int16': 'h',
-                          'UInt32': 'I', 'Int32': 'i', 'Float32': 'f', 'Float64': 'd'}
+            data_types = {'Byte': 'B', 'Int8': 'b', 'UInt16': 'H', 'Int16': 'h',
+                          'UInt32': 'I', 'Int32': 'i', 'UInt64': 'Q', 'Int64': 'q',
+                          'Float32': 'f', 'Float64': 'd'}
             data_type = band.DataType
             data = band.ReadRaster(
                 x_off, y_off, col_size, row_size, col_size, row_size, data_type)
